@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Partículas 3D - Control por Gestos</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            overflow: hidden;
+            background: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        #container {
+            width: 100vw;
+            height: 100vh;
+        }
+        #video {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 240px;
+            height: 180px;
+            border: 3px solid #00ffff;
+            border-radius: 10px;
+            transform: scaleX(-1);
+            z-index: 10;
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.5);
+        }
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #00ffff;
+            font-size: 14px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px;
+            border-radius: 10px;
+            border: 2px solid #00ffff;
+            z-index: 10;
+            font-family: 'Courier New', monospace;
+        }
+        .metric {
+            margin: 5px 0;
+            display: flex;
+            justify-content: space-between;
+            gap: 20px;
+        }
+        .label {
+            color: #fff;
+        }
+        .value {
+            color: #00ff00;
+            font-weight: bold;
+        }
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #00ffff;
+            font-size: 20px;
+            z-index: 100;
+        }
+        .hand-indicator {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-left: 10px;
+        }
+        .hand-detected {
+            background: #00ff00;
+            box-shadow: 0 0 10px #00ff00;
+        }
+        .hand-not-detected {
+            background: #ff0000;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading">Cargando MediaPipe Hands...</div>
+    <div id="container"></div>
+    <video id="video" autoplay playsinline></video>
+    <div id="info">
+        <div class="metric">
+            <span class="label">Mano Izq:</span>
+            <span class="value" id="leftStatus">No detectada <span class="hand-indicator hand-not-detected"></span></span>
+        </div>
+        <div class="metric">
+            <span class="label">Gesto Izq:</span>
+            <span class="value" id="leftGesture">-</span>
+        </div>
+        <div class="metric">
+            <span class="label">Mano Der:</span>
+            <span class="value" id="rightStatus">No detectada <span class="hand-indicator hand-not-detected"></span></span>
+        </div>
+        <div class="metric">
+            <span class="label">Gesto Der:</span>
+            <span class="value" id="rightGesture">-</span>
+        </div>
+        <div class="metric">
+            <span class="label">Escala:</span>
+            <span class="value" id="scale">1.00x</span>
+        </div>
+        <div class="metric">
+            <span class="label">Expansión:</span>
+            <span class="value" id="expansion">0%</span>
+        </div>
+        <div class="metric">
+            <span class="label">Rotación:</span>
+            <span class="value" id="rotation">Auto</span>
+        </div>
+        <div class="metric">
+            <span class="label">Color:</span>
+            <span class="value" id="colorMode">Normal</span>
+        </div>
+        <div class="metric">
+            <span class="label">Partículas:</span>
+            <span class="value">10,000</span>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.150.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+
+    <script>
+        // === THREE.JS SETUP ===
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.getElementById('container').appendChild(renderer.domElement);
+        
+        camera.position.z = 50;
+
+        // === SISTEMA DE PARTÍCULAS ===
+        const particleCount = 10000;
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(particleCount * 3);
+        const colors = new Float32Array(particleCount * 3);
+        const initialPositions = new Float32Array(particleCount * 3);
+
+        // Inicializar partículas en forma esférica
+        for (let i = 0; i < particleCount; i++) {
+            const i3 = i * 3;
+            const radius = 15 + Math.random() * 10;
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos(Math.random() * 2 - 1);
+            
+            positions[i3] = radius * Math.sin(phi) * Math.cos(theta);
+            positions[i3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
+            positions[i3 + 2] = radius * Math.cos(phi);
+            
+            initialPositions[i3] = positions[i3];
+            initialPositions[i3 + 1] = positions[i3 + 1];
+            initialPositions[i3 + 2] = positions[i3 + 2];
+            
+            // Colores vibrantes
+            colors[i3] = 0.5 + Math.random() * 0.5;
+            colors[i3 + 1] = 0.3 + Math.random() * 0.7;
+            colors[i3 + 2] = 0.8 + Math.random() * 0.2;
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+        const material = new THREE.PointsMaterial({
+            size: 0.3,
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.8,
+            blending: THREE.AdditiveBlending
+        });
+
+        const particles = new THREE.Points(geometry, material);
+        scene.add(particles);
+
+        // === VARIABLES DE CONTROL ===
+        let leftHandTension = 0;
+        let rightHandTension = 0;
+        let targetScale = 1;
+        let targetExpansion = 1;
+        let currentScale = 1;
+        let currentExpansion = 1;
+        
+        // Nuevas variables de control
+        let rotationSpeedX = 0.001;
+        let rotationSpeedY = 0.002;
+        let rotationSpeedZ = 0;
+        let autoRotate = true;
+        let colorMode = 0; // 0: normal, 1: arcoiris, 2: fuego, 3: océano
+        let particleSize = 0.3;
+        
+        // Estados de gestos
+        let leftGesture = 'none';
+        let rightGesture = 'none';
+        let lastGestureTime = 0;
+
+        // === MEDIAPIPE HANDS SETUP ===
+        const videoElement = document.getElementById('video');
+        const loadingElement = document.getElementById('loading');
+
+        const hands = new Hands({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }
+        });
+
+        hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+
+        hands.onResults(onResults);
+
+        // Iniciar cámara con manejo de permisos
+        async function initCamera() {
+            try {
+                // Solicitar permisos explícitamente primero
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { 
+                        width: 640, 
+                        height: 480,
+                        facingMode: 'user'
+                    } 
+                });
+                
+                videoElement.srcObject = stream;
+                
+                // Esperar a que el video esté listo
+                await new Promise((resolve) => {
+                    videoElement.onloadedmetadata = () => {
+                        resolve();
+                    };
+                });
+                
+                loadingElement.textContent = 'Procesando video...';
+                
+                // Procesar frames
+                async function processFrame() {
+                    if (videoElement.readyState === videoElement.HAVE_ENOUGH_DATA) {
+                        await hands.send({ image: videoElement });
+                    }
+                    requestAnimationFrame(processFrame);
+                }
+                
+                processFrame();
+                loadingElement.style.display = 'none';
+                
+            } catch (error) {
+                console.error('Error al acceder a la cámara:', error);
+                loadingElement.textContent = 'ERROR: ' + error.message;
+                loadingElement.style.color = '#ff0000';
+                
+                if (error.name === 'NotAllowedError') {
+                    loadingElement.innerHTML = 'Permisos denegados.<br>Recarga la página y permite el acceso a la cámara.';
+                } else if (error.name === 'NotFoundError') {
+                    loadingElement.textContent = 'No se encontró ninguna cámara.';
+                } else if (error.name === 'NotReadableError') {
+                    loadingElement.textContent = 'La cámara está siendo usada por otra aplicación.';
+                } else {
+                    loadingElement.innerHTML = `Error: ${error.name}<br>${error.message}`;
+                }
+            }
+        }
+
+        // Iniciar cuando la página esté lista
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initCamera);
+        } else {
+            initCamera();
+        }
+
+        // === PROCESAMIENTO DE GESTOS ===
+        function calculateHandTension(landmarks) {
+            const thumb = landmarks[4];
+            const index = landmarks[8];
+            const middle = landmarks[12];
+            const ring = landmarks[16];
+            const pinky = landmarks[20];
+            
+            const distances = [
+                distance3D(thumb, index),
+                distance3D(thumb, middle),
+                distance3D(thumb, ring),
+                distance3D(thumb, pinky)
+            ];
+            
+            const avgDistance = distances.reduce((a, b) => a + b) / distances.length;
+            const tension = Math.max(0, Math.min(1, avgDistance * 5));
+            return tension;
+        }
+
+        function detectGesture(landmarks) {
+            const thumbTip = landmarks[4];
+            const indexTip = landmarks[8];
+            const middleTip = landmarks[12];
+            const ringTip = landmarks[16];
+            const pinkyTip = landmarks[20];
+            
+            const indexBase = landmarks[5];
+            const middleBase = landmarks[9];
+            const ringBase = landmarks[13];
+            const pinkyBase = landmarks[17];
+            const wrist = landmarks[0];
+            const palmBase = landmarks[9];
+            
+            // Calcular si cada dedo está extendido
+            const indexExtended = indexTip.y < indexBase.y;
+            const middleExtended = middleTip.y < middleBase.y;
+            const ringExtended = ringTip.y < ringBase.y;
+            const pinkyExtended = pinkyTip.y < pinkyBase.y;
+            const thumbExtended = distance3D(thumbTip, wrist) > distance3D(landmarks[2], wrist);
+            
+            const tension = calculateHandTension(landmarks);
+            
+            // PUÑO CERRADO
+            if (tension < 0.2) return 'fist';
+            
+            // MANO ABIERTA
+            if (tension > 0.8 && indexExtended && middleExtended && ringExtended && pinkyExtended) {
+                return 'open';
+            }
+            
+            // PULGAR ARRIBA
+            if (thumbExtended && !indexExtended && !middleExtended && !ringExtended && !pinkyExtended) {
+                return 'thumbs_up';
+            }
+            
+            // PULGAR ABAJO
+            if (!indexExtended && !middleExtended && !ringExtended && !pinkyExtended) {
+                const thumbDown = thumbTip.y > palmBase.y;
+                if (thumbDown) return 'thumbs_down';
+            }
+            
+            // VICTORIA (índice y medio extendidos)
+            if (indexExtended && middleExtended && !ringExtended && !pinkyExtended) {
+                return 'peace';
+            }
+            
+            // ROCK (índice y meñique extendidos)
+            if (indexExtended && pinkyExtended && !middleExtended && !ringExtended) {
+                return 'rock';
+            }
+            
+            // APUNTANDO (solo índice extendido)
+            if (indexExtended && !middleExtended && !ringExtended && !pinkyExtended) {
+                return 'pointing';
+            }
+            
+            // OK (pulgar e índice juntos)
+            const thumbIndexDist = distance3D(thumbTip, indexTip);
+            if (thumbIndexDist < 0.05 && middleExtended && ringExtended && pinkyExtended) {
+                return 'ok';
+            }
+            
+            return 'none';
+        }
+
+        function distance3D(p1, p2) {
+            return Math.sqrt(
+                Math.pow(p1.x - p2.x, 2) +
+                Math.pow(p1.y - p2.y, 2) +
+                Math.pow(p1.z - p2.z, 2)
+            );
+        }
+        
+        function applyGestureActions(gesture, hand) {
+            const now = Date.now();
+            if (now - lastGestureTime < 500) return;
+            
+            if (hand === 'left') {
+                switch(gesture) {
+                    case 'fist':
+                        rotationSpeedX = 0.001;
+                        rotationSpeedY = 0.002;
+                        rotationSpeedZ = 0;
+                        autoRotate = true;
+                        break;
+                    case 'thumbs_up':
+                        rotationSpeedY += 0.005;
+                        autoRotate = true;
+                        lastGestureTime = now;
+                        break;
+                    case 'thumbs_down':
+                        rotationSpeedY -= 0.005;
+                        autoRotate = true;
+                        lastGestureTime = now;
+                        break;
+                    case 'peace':
+                        rotationSpeedY *= -1;
+                        lastGestureTime = now;
+                        break;
+                    case 'rock':
+                        rotationSpeedZ = rotationSpeedZ === 0 ? 0.01 : 0;
+                        lastGestureTime = now;
+                        break;
+                    case 'pointing':
+                        autoRotate = !autoRotate;
+                        lastGestureTime = now;
+                        break;
+                }
+            } else if (hand === 'right') {
+                switch(gesture) {
+                    case 'thumbs_up':
+                        particleSize = Math.min(1.0, particleSize + 0.1);
+                        material.size = particleSize;
+                        lastGestureTime = now;
+                        break;
+                    case 'thumbs_down':
+                        particleSize = Math.max(0.1, particleSize - 0.1);
+                        material.size = particleSize;
+                        lastGestureTime = now;
+                        break;
+                    case 'peace':
+                        colorMode = (colorMode + 1) % 4;
+                        updateColors();
+                        lastGestureTime = now;
+                        break;
+                    case 'ok':
+                        resetSystem();
+                        lastGestureTime = now;
+                        break;
+                }
+            }
+        }
+        
+        function updateColors() {
+            const colors = geometry.attributes.color.array;
+            const colorNames = ['Normal', 'Arcoiris', 'Fuego', 'Océano'];
+            document.getElementById('colorMode').textContent = colorNames[colorMode];
+            
+            for (let i = 0; i < particleCount; i++) {
+                const i3 = i * 3;
+                
+                switch(colorMode) {
+                    case 0: // Normal
+                        colors[i3] = 0.5 + Math.random() * 0.5;
+                        colors[i3 + 1] = 0.3 + Math.random() * 0.7;
+                        colors[i3 + 2] = 0.8 + Math.random() * 0.2;
+                        break;
+                    case 1: // Arcoiris
+                        const hue = (i / particleCount) * 360;
+                        const rgb = hslToRgb(hue, 1, 0.6);
+                        colors[i3] = rgb[0];
+                        colors[i3 + 1] = rgb[1];
+                        colors[i3 + 2] = rgb[2];
+                        break;
+                    case 2: // Fuego
+                        colors[i3] = 1;
+                        colors[i3 + 1] = Math.random() * 0.5;
+                        colors[i3 + 2] = 0;
+                        break;
+                    case 3: // Océano
+                        colors[i3] = 0;
+                        colors[i3 + 1] = 0.3 + Math.random() * 0.4;
+                        colors[i3 + 2] = 0.7 + Math.random() * 0.3;
+                        break;
+                }
+            }
+            
+            geometry.attributes.color.needsUpdate = true;
+        }
+        
+        function hslToRgb(h, s, l) {
+            h /= 360;
+            const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+            const p = 2 * l - q;
+            const r = hue2rgb(p, q, h + 1/3);
+            const g = hue2rgb(p, q, h);
+            const b = hue2rgb(p, q, h - 1/3);
+            return [r, g, b];
+        }
+        
+        function hue2rgb(p, q, t) {
+            if (t < 0) t += 1;
+            if (t > 1) t -= 1;
+            if (t < 1/6) return p + (q - p) * 6 * t;
+            if (t < 1/2) return q;
+            if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+            return p;
+        }
+        
+        function resetSystem() {
+            currentScale = 1;
+            currentExpansion = 1;
+            targetScale = 1;
+            targetExpansion = 1;
+            rotationSpeedX = 0.001;
+            rotationSpeedY = 0.002;
+            rotationSpeedZ = 0;
+            autoRotate = true;
+            colorMode = 0;
+            particleSize = 0.3;
+            material.size = particleSize;
+            updateColors();
+        }
+
+        function onResults(results) {
+            let leftDetected = false;
+            let rightDetected = false;
+            leftGesture = 'none';
+            rightGesture = 'none';
+
+            if (results.multiHandLandmarks && results.multiHandedness) {
+                for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+                    const landmarks = results.multiHandLandmarks[i];
+                    const handedness = results.multiHandedness[i].label;
+                    
+                    const tension = calculateHandTension(landmarks);
+                    const gesture = detectGesture(landmarks);
+                    
+                    if (handedness === 'Left') {
+                        leftHandTension = tension;
+                        leftGesture = gesture;
+                        leftDetected = true;
+                        applyGestureActions(gesture, 'left');
+                    } else {
+                        rightHandTension = tension;
+                        rightGesture = gesture;
+                        rightDetected = true;
+                        applyGestureActions(gesture, 'right');
+                    }
+                }
+            }
+
+            // Actualizar UI
+            updateHandStatus('leftStatus', leftDetected, leftHandTension);
+            updateHandStatus('rightStatus', rightDetected, rightHandTension);
+            updateGestureDisplay('leftGesture', leftGesture);
+            updateGestureDisplay('rightGesture', rightGesture);
+
+            // Si no se detectan, resetear gradualmente
+            if (!leftDetected) leftHandTension *= 0.95;
+            if (!rightDetected) rightHandTension *= 0.95;
+
+            // Calcular controles
+            targetScale = 0.5 + (leftHandTension * 2);
+            targetExpansion = 1 + (rightHandTension * 3);
+
+            // Actualizar métricas
+            document.getElementById('scale').textContent = targetScale.toFixed(2) + 'x';
+            document.getElementById('expansion').textContent = Math.round((rightHandTension * 100)) + '%';
+            document.getElementById('rotation').textContent = autoRotate ? 'Auto' : 'Pausado';
+        }
+
+        function updateGestureDisplay(elementId, gesture) {
+            const element = document.getElementById(elementId);
+            const gestureNames = {
+                'none': '-',
+                'fist': '✊ Puño',
+                'open': '🖐️ Abierta',
+                'thumbs_up': '👍 Arriba',
+                'thumbs_down': '👎 Abajo',
+                'peace': '✌️ Victoria',
+                'rock': '🤘 Rock',
+                'pointing': '☝️ Apuntar',
+                'ok': '👌 OK'
+            };
+            element.textContent = gestureNames[gesture] || gesture;
+        }
+
+        function updateHandStatus(elementId, detected, tension) {
+            const element = document.getElementById(elementId);
+            const indicator = element.querySelector('.hand-indicator');
+            
+            if (detected) {
+                const percentage = Math.round(tension * 100);
+                element.innerHTML = `${percentage}% <span class="hand-indicator hand-detected"></span>`;
+            } else {
+                element.innerHTML = `No detectada <span class="hand-indicator hand-not-detected"></span>`;
+            }
+        }
+
+        // === ANIMACIÓN ===
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Suavizado de transiciones
+            currentScale += (targetScale - currentScale) * 0.1;
+            currentExpansion += (targetExpansion - currentExpansion) * 0.1;
+
+            // Aplicar transformaciones a partículas
+            const positions = geometry.attributes.position.array;
+            
+            for (let i = 0; i < particleCount; i++) {
+                const i3 = i * 3;
+                
+                // Expansión desde posición original
+                positions[i3] = initialPositions[i3] * currentExpansion;
+                positions[i3 + 1] = initialPositions[i3 + 1] * currentExpansion;
+                positions[i3 + 2] = initialPositions[i3 + 2] * currentExpansion;
+            }
+            
+            geometry.attributes.position.needsUpdate = true;
+
+            // Escala del sistema completo
+            particles.scale.set(currentScale, currentScale, currentScale);
+            
+            // Rotación controlada por gestos
+            if (autoRotate) {
+                particles.rotation.y += rotationSpeedY;
+                particles.rotation.x += rotationSpeedX;
+                particles.rotation.z += rotationSpeedZ;
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // === RESPONSIVE ===
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
